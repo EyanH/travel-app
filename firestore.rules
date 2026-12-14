@@ -2,7 +2,8 @@ rules_version = '2';
 
 // Travel app access model:
 //  - Anyone with a trip link can VIEW that trip (public get by slug)
-//  - Only the owner can browse the full list of trips (the private homepage)
+//  - Only the owner can browse the full list of trips (the private homepage);
+//    an invited editor can list just the trips they're on
 //  - Only the owner can create or delete trips
 //  - The owner, or an email on a trip's `editors` list, can edit that trip
 //  - Everything else is denied by default
@@ -22,7 +23,10 @@ service cloud.firestore {
 
     match /trips/{slug} {
       allow get:            if true;                             // view a specific trip via its link
-      allow list:           if isOwner();                        // only the owner sees the homepage list
+      // The owner sees the homepage list. An invited editor can list only the
+      // trips they're on (the app asks with editors array-contains <their email>).
+      allow list:           if isOwner() ||
+                               (signedIn() && request.auth.token.email.lower() in resource.data.editors);
       allow create, delete: if isOwner();                        // only the owner adds/removes trips
       allow update:         if isOwner() || isEditor(resource.data);  // owner or invited editor can edit
     }

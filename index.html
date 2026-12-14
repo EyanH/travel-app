@@ -299,6 +299,12 @@
   .landing{max-width:520px;margin:13vh auto;text-align:center;padding:0 20px;animation:rise .5s both}
   .landing h1{font-size:40px;margin-bottom:12px;letter-spacing:-.5px}
   .landing p{color:var(--muted);margin-bottom:24px;font-size:15px;line-height:1.6}
+  .landing-trips{display:flex;flex-direction:column;gap:10px;margin:0 0 22px}
+  .landing-trip{display:flex;align-items:center;gap:12px;width:100%;padding:16px 18px;border-radius:14px;border:1px solid var(--border);background:var(--card);color:inherit;font:inherit;cursor:pointer;transition:.15s}
+  .landing-trip:hover{background:var(--card2);border-color:var(--muted2);transform:translateY(-1px)}
+  .landing-trip .lt-name{display:block;font-size:17px;font-weight:600}
+  .landing-trip .lt-date{display:block;font-size:13px;color:var(--muted);margin-top:3px}
+  .landing-trip .lt-go{color:var(--accent);font-size:18px}
   .ro-banner{margin:16px 0 0;padding:11px 15px;background:rgba(120,187,255,.08);border:1px solid rgba(120,187,255,.28);border-radius:12px;font-size:13.5px;color:#a9d1ff;display:flex;gap:9px;align-items:center}
   .ro-banner a{cursor:pointer;text-decoration:underline;font-weight:600}
   .ed-ro{white-space:pre-wrap;word-break:break-word}
@@ -1421,13 +1427,68 @@ function InputCell({value,onCommit,placeholder="",className="",numeric=false,aut
 }
 
 /* ============ APP ============ */
-function Landing({auth}){
+/* ============ RECENT TRIPS (per device) ============ */
+// A home-screen icon can open the app at its root, which is the owner-only
+// homepage. Remember which trips this device has opened so we can send people
+// back to them. (iOS gives an installed app its own storage, separate from Safari.)
+const LS_RECENT="travelapp:recent";
+function recentTrips(){ try{ const a=JSON.parse(localStorage.getItem(LS_RECENT)||"[]"); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
+function rememberTrip(slug,name,start,end){
+  try{ const a=recentTrips().filter(x=>x&&x.slug!==slug); a.unshift({slug,name:name||slug,start:start||"",end:end||"",at:Date.now()});
+    localStorage.setItem(LS_RECENT,JSON.stringify(a.slice(0,8))); }catch(e){}
+}
+let landingAutoOpened=false; // once per launch, so "back" from the trip doesn't bounce straight back in
+function Landing({auth,go}){
   const u=auth.user;
+  const [shared,setShared]=useState(null); // null while we look
+  useEffect(()=>{
+    let alive=true;
+    if(!(u&&u.email&&FIREBASE_ON&&fb)){ setShared([]); return; }
+    // trips this person was invited to edit (needs the "list" rule for editors)
+    fb.db.collection("trips").where("editors","array-contains",String(u.email).toLowerCase()).get()
+      .then(snap=>{ if(!alive) return; const out=[];
+        snap.forEach(d=>{ const x=normalize(d.id,d.data()); if(!x.archived) out.push({slug:d.id,name:x.meta.tripName||d.id,start:x.meta.startDate,end:x.meta.endDate}); });
+        setShared(out); })
+      .catch(()=>{ if(alive) setShared([]); });   // rule not published yet, or offline
+    return()=>{ alive=false; };
+  },[u&&u.email]);
+  const trips=useMemo(()=>{
+    const seen=new Set(), out=[];
+    (shared||[]).concat(recentTrips()).forEach(t=>{ if(t&&t.slug&&!seen.has(t.slug)){ seen.add(t.slug); out.push(t); } });
+    return out;
+  },[shared]);
+  // opened from a home-screen icon and there's only one trip to go to: open it
+  useEffect(()=>{
+    if(shared===null) return;
+    if(landingAutoOpened) return;
+    if(document.documentElement.classList.contains("standalone") && trips.length===1){ landingAutoOpened=true; go(trips[0].slug); }
+  },[shared,trips.length]);
   return (
     <div className="wrap">
       <div className="topbar"><div className="brand"><div className="mark">🧭</div><div className="name">Travel<small>your trips, one place</small></div></div>{u && <AccountChip auth={auth}/>}</div>
       <div className="landing">
         <div style={{fontSize:46,marginBottom:8}}>🧭</div>
+        {trips.length>0 ? (
+          <>
+            <h1>Your trips</h1>
+            <p>{u ? <>Signed in as <b>{u.email}</b>.</> : "Trips you've opened on this device."}</p>
+            <div className="landing-trips">
+              {trips.map(t=>(
+                <button key={t.slug} className="landing-trip" onClick={()=>go(t.slug)}>
+                  <span style={{flex:1,minWidth:0,textAlign:"left"}}>
+                    <span className="lt-name">{t.name}</span>
+                    {t.start && <span className="lt-date">{fmtRange(t.start,t.end)}</span>}
+                  </span>
+                  <span className="lt-go">→</span>
+                </button>
+              ))}
+            </div>
+            {u ? <button className="btn ghost sm" onClick={auth.signOut}>Sign out</button>
+               : <button className="btn ghost sm" onClick={auth.signIn}>Sign in with Google</button>}
+          </>
+        ) : u && shared===null ? (
+          <p className="muted">Finding your trips…</p>
+        ) : (<>
         <h1>A private travel planner</h1>
         {u ? (
           <>
@@ -1440,6 +1501,7 @@ function Landing({auth}){
             <button className="btn primary" onClick={auth.signIn}>Sign in with Google</button>
           </>
         )}
+        </>)}
       </div>
     </div>
   );
@@ -1593,7 +1655,7 @@ function App(){
   if(importSlug) return <ImportView slug={importSlug} auth={auth} go={go}/>;
   if(slug) return <TripDetail slug={slug} go={go} auth={auth}/>;
   if(isOwner(user)) return <Homepage go={go} auth={auth}/>;
-  return <Landing auth={auth}/>;
+  return <Landing auth={auth} go={go}/>;
 }
 
 /* ============ HOMEPAGE ============ */
@@ -1730,6 +1792,9 @@ function TripDetail({slug,go,auth}){
   const [undoDepth,setUndoDepth]=useState(0);
   const [toast,setToast]=useState(null);
   const online=useOnline();
+  // remember this trip on this device, so a home-screen icon can find it again
+  const tName=trip&&trip.meta&&trip.meta.tripName, tStart=trip&&trip.meta&&trip.meta.startDate, tEnd=trip&&trip.meta&&trip.meta.endDate;
+  useEffect(()=>{ if(trip) rememberTrip(slug,tName,tStart,tEnd); },[slug,!!trip,tName,tStart,tEnd]);
 
   useEffect(()=>{
     if(!(FIREBASE_ON&&fb)) return;

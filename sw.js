@@ -8,7 +8,7 @@
      - HTML  : network-first, fall back to cache  (so deploys show up immediately)
      - assets: cache-first, revalidate in background (CDN libs, fonts, icons, images)
 */
-const VERSION = "v4";
+const VERSION = "v5";
 const SHELL = "travel-shell-" + VERSION;
 const ASSETS = "travel-assets-" + VERSION;
 
